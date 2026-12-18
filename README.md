@@ -2,7 +2,7 @@
 
 # PICIZ RPA Automation Platform
 
-**Plataforma contenerizada de Automatización Robótica de Procesos (RPA) de grado productivo para el registro automatizado de visitantes en el portal empresarial PICIZ.**
+**Production-grade containerized Robotic Process Automation (RPA) platform for automated visitor registration in the PICIZ enterprise portal.**
 
 [![CI](https://github.com/Sev-AS/piciz-rpa-automation-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Sev-AS/piciz-rpa-automation-platform/actions/workflows/ci.yml)
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
@@ -17,130 +17,132 @@
 
 ---
 
-## Contexto y Retos Técnicos Resueltos
+## Context & Technical Challenges Solved
 
-El registro manual de visitantes en portales empresariales heredados (como **PICIZ**, basado en AngularJS) suele ser lento, propenso a errores humanos y difícil de integrar porque no expone una API pública.
+> **End-to-End Workflow Scope:** In the full Campuslands visitor-registration flow, external form submissions enter via **Tally.so** webhooks into **n8n**, and operational records stored in **PostgreSQL** feed downstream reporting in **Looker Studio**. This repository packages the core self-hosted execution stack (`PostgreSQL`, `n8n`, `FastAPI`, and `Robot Framework / Playwright`) with zero real credentials or PII so anyone can test and validate the automation engine locally.
 
-Esta plataforma resuelve el problema de extremo a extremo mediante una arquitectura desacoplada en **Docker Compose**:
+Manual visitor registration in legacy enterprise portals (such as **PICIZ**, built on AngularJS) is slow, prone to human error, and hard to integrate because it exposes no public API.
 
-| Reto técnico | Solución implementada |
+This platform solves the problem end-to-end using a decoupled **Docker Compose** architecture:
+
+| Technical challenge | Implemented solution |
 | :--- | :--- |
-| **Sin API oficial en el portal destino** | Automatización headless con **Robot Framework + Playwright** encapsulada detrás de una API REST moderna en **FastAPI**. |
-| **Controles complejos en AngularJS** | Sincronización directa de `angular.element(el).scope()` con `$apply()` y manejo de fechas base-0 para selectores de horario y calendario. |
-| **Colisiones por ejecuciones simultáneas** | Bloqueo de concurrencia thread-safe (`threading.Lock`) que devuelve `409 Conflict` si ya hay un navegador Chromium activo, más timeout configurable (`504 Gateway Timeout`). |
-| **Seguridad de credenciales y privacidad (PII)** | Cero secretos en el repositorio, autenticación `X-API-Key` en tiempo constante (`secrets.compare_digest`), enmascaramiento de contraseñas en logs RPA (`Fill Secret`) y puertos enlazados solo a `127.0.0.1`. |
-| **Pruebas seguras sin afectar producción** | Interruptor `RPA_DRY_RUN=true` que ejecuta todo el flujo y captura evidencia visual sin hacer clic en **Guardar** hasta habilitarlo explícitamente. |
+| **No official API on the target portal** | Headless browser automation with **Robot Framework + Playwright** wrapped behind a modern **FastAPI** REST API. |
+| **Complex AngularJS controls** | Direct synchronization of `angular.element(el).scope()` with `$apply()` and 0-based date handling for time and calendar pickers. |
+| **Collisions from concurrent executions** | Thread-safe concurrency lock (`threading.Lock`) returning `409 Conflict` if a Chromium browser is already active, plus a configurable timeout (`504 Gateway Timeout`). |
+| **Credential security & privacy (PII)** | Zero secrets in the repository, constant-time `X-API-Key` authentication (`secrets.compare_digest`), password masking in RPA logs (`Fill Secret`), and ports bound strictly to `127.0.0.1`. |
+| **Safe testing without affecting production** | `RPA_DRY_RUN=true` switch that executes the full flow and captures visual evidence without clicking **Save** until explicitly enabled. |
 
 ---
 
-## Arquitectura
+## Architecture
 
 ```mermaid
 flowchart LR
-    Client["Cliente / Webhook"] -->|"Opcional (--profile tunnel)"| Ngrok["ngrok"]
-    Ngrok --> N8N["n8n (Puerto 5678)"]
+    Client["Client / Webhook"] -->|"Optional (--profile tunnel)"| Ngrok["ngrok"]
+    Ngrok --> N8N["n8n (Port 5678)"]
     Client --> N8N
-    N8N -->|"INSERT visitante"| PG[("PostgreSQL 16 (Puerto 5432)")]
-    N8N -->|"POST + X-API-Key"| API["FastAPI rpa-api (Puerto 8000)"]
-    API -->|"Subproceso controlado"| RF["Robot Framework + Playwright"]
-    RF -->|"SELECT último visitante"| PG
-    RF -->|"Chromium Headless"| PICIZ["Portal Web PICIZ"]
+    N8N -->|"INSERT visitor"| PG[("PostgreSQL 16 (Port 5432)")]
+    N8N -->|"POST + X-API-Key"| API["FastAPI rpa-api (Port 8000)"]
+    API -->|"Controlled subprocess"| RF["Robot Framework + Playwright"]
+    RF -->|"SELECT latest visitor"| PG
+    RF -->|"Headless Chromium"| PICIZ["PICIZ Web Portal"]
 ```
 
-### Componentes del Stack
+### Stack Components
 
-| Servicio | Tecnología | Puerto local | Responsabilidad |
+| Service | Technology | Local port | Responsibility |
 | :--- | :--- | :---: | :--- |
-| `postgres` | PostgreSQL 16 Alpine | `127.0.0.1:5432` | Almacena la BD de `n8n` (`n8n_db`) y los registros de visitantes (`gestion_usuarios.usuarios`). |
-| `n8n` | n8n | `127.0.0.1:5678` | Orquesta webhooks, transforma datos, inserta en PostgreSQL y dispara el microservicio RPA. |
-| `rpa-api` | FastAPI + Robot Framework + Playwright | `127.0.0.1:8000` | Expone la API REST (OpenAPI/Swagger), controla concurrencia/timeouts y ejecuta Chromium headless. |
-| `ngrok` | ngrok *(perfil `tunnel` opcional)* | — | Expone `n8n` de forma temporal para webhooks externos únicamente cuando se activa `--profile tunnel`. |
+| `postgres` | PostgreSQL 16 Alpine | `127.0.0.1:5432` | Stores the `n8n` database (`n8n_db`) and visitor records (`gestion_usuarios.usuarios`). |
+| `n8n` | n8n | `127.0.0.1:5678` | Orchestrates webhooks, transforms data, inserts into PostgreSQL, and triggers the RPA microservice. |
+| `rpa-api` | FastAPI + Robot Framework + Playwright | `127.0.0.1:8000` | Exposes the REST API (OpenAPI/Swagger), manages concurrency/timeouts, and runs headless Chromium. |
+| `ngrok` | ngrok *(optional `tunnel` profile)* | — | Temporarily exposes `n8n` for external webhooks only when `--profile tunnel` is enabled. |
 
-> **Documentación técnica adicional:**
-> - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Diagrama de secuencia, decisiones de ingeniería y modelo de datos.
-> - [docs/N8N_INTEGRATION.md](docs/N8N_INTEGRATION.md) — Guía paso a paso para conectar flujos de n8n con PostgreSQL y `rpa-api`.
-> - [SECURITY.md](SECURITY.md) — Política de seguridad y controles implementados.
+> **Additional technical documentation:**
+> - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Sequence diagram, engineering decisions, and data model.
+> - [docs/N8N_INTEGRATION.md](docs/N8N_INTEGRATION.md) — Step-by-step guide to connect n8n workflows with PostgreSQL and `rpa-api`.
+> - [SECURITY.md](SECURITY.md) — Security policy and implemented controls.
 
 ---
 
-## Estructura del Proyecto
+## Project Structure
 
 ```text
 piciz-rpa-automation-platform/
 ├── .github/
-│   ├── workflows/ci.yml              # Pipeline CI: Compose validation, Ruff, Unit Tests y Robot AST
-│   └── pull_request_template.md      # Plantilla estándar de revisión de PRs
+│   ├── workflows/ci.yml              # CI pipeline: Compose validation, Ruff, Unit Tests, and Robot AST
+│   └── pull_request_template.md      # Standard PR review template
 ├── database/
-│   ├── init.sql                      # Creación de BD, tabla usuarios e índice temporal
-│   └── seed.example.sql              # Datos sintéticos (sin PII) para pruebas locales
+│   ├── init.sql                      # Database creation, usuarios table, and timestamp index
+│   └── seed.example.sql              # Synthetic data (no PII) for local testing
 ├── docs/
-│   ├── ARCHITECTURE.md               # Arquitectura técnica, secuencia y modelo de datos
-│   └── N8N_INTEGRATION.md            # Guía de integración con nodos de n8n
+│   ├── ARCHITECTURE.md               # Technical architecture, sequence, and data model
+│   └── N8N_INTEGRATION.md            # Integration guide for n8n nodes
 ├── services/
 │   └── rpa-api/
 │       ├── app/
-│       │   ├── config.py             # Configuración tipada e inmutable desde entorno
-│       │   ├── main.py               # Endpoints FastAPI y autenticación X-API-Key
-│       │   ├── models.py             # Contratos Pydantic v2 con ejemplos OpenAPI
-│       │   └── runner.py             # Runner thread-safe con Lock, timeout y observabilidad
+│       │   ├── config.py             # Typed, immutable configuration loaded from environment
+│       │   ├── main.py               # FastAPI endpoints and X-API-Key authentication
+│       │   ├── models.py             # Pydantic v2 contracts with OpenAPI examples
+│       │   └── runner.py             # Thread-safe runner with Lock, timeout, and observability
 │       ├── robot/
-│       │   ├── rpa_login.robot       # Suite RPA de alto nivel con Suite Teardown
+│       │   ├── rpa_login.robot       # High-level RPA suite with Suite Teardown
 │       │   └── resources/
-│       │       └── keywords.resource # Keywords reutilizables (SQL COALESCE, Fill Secret, AngularJS)
+│       │       └── keywords.resource # Reusable keywords (SQL COALESCE, Fill Secret, AngularJS)
 │       ├── tests/
-│       │   └── test_api.py           # 8 pruebas unitarias herméticas con mocks
+│       │   └── test_api.py           # 8 hermetic unit tests with mocks
 │       ├── .dockerignore
-│       ├── Dockerfile                # Imagen Playwright + Node 20 + HEALTHCHECK nativo
-│       ├── pyproject.toml            # Reglas de Ruff (calidad y seguridad)
+│       ├── Dockerfile                # Playwright + Node 20 image with native HEALTHCHECK
+│       ├── pyproject.toml            # Ruff rules (code quality and security)
 │       └── requirements.txt
-├── .env.example                      # Plantilla documentada de variables de entorno
+├── .env.example                      # Documented environment variable template
 ├── .gitignore
 ├── CONTRIBUTING.md
-├── docker-compose.yml                # Orquestación multi-servicio con healthchecks y red aislada
+├── docker-compose.yml                # Multi-service orchestration with healthchecks and isolated network
 ├── LICENSE
-├── Makefile                          # Comandos rápidos para desarrollo y operación
+├── Makefile                          # Quick commands for development and operations
 ├── README.md
 └── SECURITY.md
 ```
 
 ---
 
-## Puesta en Marcha Rápida
+## Quick Start
 
-### Requisitos previos
+### Prerequisites
 
-- **Docker** y **Docker Compose v2+**
-- *(Opcional)* **Make** y **Python 3.10+** (para ejecutar pruebas locales fuera de Docker)
+- **Docker** and **Docker Compose v2+**
+- *(Optional)* **Make** and **Python 3.10+** (to run local tests outside Docker)
 
-### 1. Clonar el repositorio y configurar variables de entorno
+### 1. Clone the repository and configure environment variables
 
 ```bash
 git clone https://github.com/Sev-AS/piciz-rpa-automation-platform.git
 cd piciz-rpa-automation-platform
 cp .env.example .env
-# O con Make:
+# Or with Make:
 make setup
 ```
 
-Edita `.env` y asigna tus credenciales para `POSTGRES_PASSWORD`, `API_KEY`, `PICIZ_USER` y `PICIZ_PASSWORD`.
+Edit `.env` and set your credentials for `POSTGRES_PASSWORD`, `API_KEY`, `PICIZ_USER`, and `PICIZ_PASSWORD`.
 
-### 2. Levantar el entorno
+### 2. Start the environment
 
 ```bash
-# Levanta postgres, n8n y rpa-api
+# Start postgres, n8n, and rpa-api
 docker compose up --build -d
 
-# (Opcional) Incluye el túnel público de ngrok
+# (Optional) Include the public ngrok tunnel
 docker compose --profile tunnel up --build -d
 ```
 
-### 3. Cargar datos sintéticos de ejemplo (opcional)
+### 3. Load synthetic sample data (optional)
 
 ```bash
 make seed
 ```
 
-### 4. Verificar salud de los servicios
+### 4. Verify service health
 
 ```bash
 docker compose ps
@@ -152,25 +154,25 @@ curl http://localhost:8000/health
 
 ---
 
-## Referencia de la API
+## API Reference
 
-| Método | Endpoint | Auth (`X-API-Key`) | Descripción |
+| Method | Endpoint | Auth (`X-API-Key`) | Description |
 | :--- | :--- | :---: | :--- |
-| `GET` | `/health` | Pública | Verifica disponibilidad del microservicio. |
-| `GET` | `/api/v1/rpa/status` | Requerida* | Consulta si hay una ejecución activa y metadatos del último run. |
-| `POST` | `/api/v1/rpa/register-visitor` | Requerida* | Dispara la suite RPA para registrar el último visitante en PICIZ. |
-| `GET` | `/ejecutar-login` | Requerida* | Alias compatible para flujos previos de n8n. |
+| `GET` | `/health` | Public | Checks microservice availability. |
+| `GET` | `/api/v1/rpa/status` | Required* | Checks whether an execution is active and returns metadata from the last run. |
+| `POST` | `/api/v1/rpa/register-visitor` | Required* | Triggers the RPA suite to register the latest visitor in PICIZ. |
+| `GET` | `/ejecutar-login` | Required* | Backward-compatible alias for earlier n8n workflows. |
 
-*\*Requerida siempre que `API_KEY` tenga un valor definido en `.env`.*
+*\*Required whenever `API_KEY` has a value defined in `.env`.*
 
-### Ejemplo de invocación
+### Example invocation
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/rpa/register-visitor \
-  -H "X-API-Key: tu_api_key"
+  -H "X-API-Key: your_api_key"
 ```
 
-Respuesta exitosa (`200 OK`):
+Success response (`200 OK`):
 
 ```json
 {
@@ -183,59 +185,59 @@ Respuesta exitosa (`200 OK`):
 }
 ```
 
-### Códigos de estado manejados
+### Handled status codes
 
-- `200 OK`: Suite ejecutada correctamente.
-- `401 Unauthorized`: Cabecera `X-API-Key` ausente o inválida.
-- `409 Conflict`: Ya existe una ejecución del bot en curso.
-- `500 Internal Server Error`: Fallo durante la ejecución de Robot Framework (incluye `returncode` y `error_log`).
-- `504 Gateway Timeout`: La ejecución excedió `RPA_TIMEOUT_SECONDS`.
+- `200 OK`: Suite executed successfully.
+- `401 Unauthorized`: Missing or invalid `X-API-Key` header.
+- `409 Conflict`: A bot execution is already in progress.
+- `500 Internal Server Error`: Failure during Robot Framework execution (includes `returncode` and `error_log`).
+- `504 Gateway Timeout`: Execution exceeded `RPA_TIMEOUT_SECONDS`.
 
 ---
 
-## Variables de Entorno Principales
+## Key Environment Variables
 
-| Variable | Descripción | Valor por defecto |
+| Variable | Description | Default value |
 | :--- | :--- | :--- |
-| `BIND_HOST` | Interfaz de red donde se publican los puertos | `127.0.0.1` |
-| `POSTGRES_USER` | Usuario de PostgreSQL | `piciz_admin` |
-| `POSTGRES_PASSWORD` | Contraseña de PostgreSQL | *(obligatorio)* |
-| `RPA_DB_NAME` | Base de datos de visitantes | `gestion_usuarios` |
-| `API_KEY` | Token para cabecera `X-API-Key` | *(recomendado)* |
-| `PICIZ_URL` | URL de acceso al portal PICIZ | `https://picizweb31.grupozfb.com/picizweb/#/home` |
-| `PICIZ_USER` | Usuario del portal PICIZ | *(obligatorio)* |
-| `PICIZ_PASSWORD` | Contraseña del portal PICIZ | *(obligatorio)* |
-| `RPA_DRY_RUN` | Si es `true`, omite el clic final en **Guardar** | `true` |
-| `RPA_HEADLESS` | Ejecuta Chromium sin interfaz gráfica | `true` |
-| `RPA_TIMEOUT_SECONDS` | Tiempo máximo por ejecución del bot (segundos) | `120` |
+| `BIND_HOST` | Network interface where ports are published | `127.0.0.1` |
+| `POSTGRES_USER` | PostgreSQL username | `piciz_admin` |
+| `POSTGRES_PASSWORD` | PostgreSQL password | *(required)* |
+| `RPA_DB_NAME` | Visitor database name | `gestion_usuarios` |
+| `API_KEY` | Token for `X-API-Key` header | *(recommended)* |
+| `PICIZ_URL` | PICIZ portal login URL | `https://picizweb31.grupozfb.com/picizweb/#/home` |
+| `PICIZ_USER` | PICIZ portal username | *(required)* |
+| `PICIZ_PASSWORD` | PICIZ portal password | *(required)* |
+| `RPA_DRY_RUN` | If `true`, skips the final click on **Save** | `true` |
+| `RPA_HEADLESS` | Runs Chromium without a graphical UI | `true` |
+| `RPA_TIMEOUT_SECONDS` | Maximum time per bot execution (seconds) | `120` |
 
 ---
 
-## Pruebas, Linting y CI/CD
+## Testing, Linting, and CI/CD
 
-El repositorio incluye un pipeline en [GitHub Actions](.github/workflows/ci.yml) que ejecuta automáticamente en cada push y pull request:
+The repository includes a [GitHub Actions](.github/workflows/ci.yml) pipeline that runs automatically on every push and pull request:
 
-1. Validación de `docker-compose.yml` (perfil base y perfil `tunnel`).
-2. Análisis estático y reglas de seguridad con **Ruff**.
-3. Suite de 8 pruebas unitarias herméticas de la API (`unittest` + `TestClient` + mocks).
-4. Validación de sintaxis AST de la suite **Robot Framework**.
+1. Validation of `docker-compose.yml` (base profile and `tunnel` profile).
+2. Static analysis and security rules with **Ruff**.
+3. Suite of 8 hermetic API unit tests (`unittest` + `TestClient` + mocks).
+4. AST syntax validation of the **Robot Framework** suite.
 
-Comandos locales mediante `Makefile`:
+Local commands via `Makefile`:
 
 ```bash
-make validate   # Valida docker-compose.yml (perfil base y perfil tunnel)
-make lint       # Ejecuta análisis estático con Ruff en app/ y tests/
-make test       # Ejecuta la suite de pruebas unitarias de la API
-make logs       # Sigue los logs de todos los contenedores
-make down       # Detiene y elimina los contenedores
+make validate   # Validate docker-compose.yml (base profile and tunnel profile)
+make lint       # Run static analysis with Ruff on app/ and tests/
+make test       # Run the API unit test suite
+make logs       # Follow logs across all containers
+make down       # Stop and remove containers
 ```
 
 ---
 
-## Autor
+## Author
 
 **Sebastian Montoya Ochoa** — [@Sev-AS](https://github.com/Sev-AS)
 
-## Licencia
+## License
 
-Distribuido bajo la licencia [MIT](LICENSE).
+Distributed under the [MIT](LICENSE) license.
